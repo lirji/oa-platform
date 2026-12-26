@@ -95,7 +95,7 @@ export default function DirectoryPage() {
                     //   e2e 靠可见文本定位会随机失败。
                     data-testid="dir-row"
                     style={{
-                      position: 'absolute', top: 0, left: 0, width: '100%',
+                      boxSizing: 'border-box', position: 'absolute', top: 0, left: 0, width: '100%',
                       minHeight: 64, transform: `translateY(${v.start}px)`,
                       display: 'flex', alignItems: 'center', gap: 12,
                       padding: '0 16px', borderBottom: '1px solid #E6EAF0',
