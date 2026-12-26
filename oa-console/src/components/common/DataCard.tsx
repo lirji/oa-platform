@@ -35,10 +35,10 @@ export function DataCard<T>({
   } else body = children(data)
 
   return (
-    <Card
+    <Card className="oa-data-card"
       title={title}
       extra={
-        <Space>
+        <Space wrap>
           {extra}
           <Button
             type="text" icon={<ReloadOutlined />} loading={query.isFetching}
@@ -47,7 +47,7 @@ export function DataCard<T>({
         </Space>
       }
     >
-      {body}
+      <div aria-busy={query.isFetching}>{body}</div>
     </Card>
   )
 }

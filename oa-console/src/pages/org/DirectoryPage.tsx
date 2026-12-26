@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, Avatar, Card, Input, Space, Tag, Typography } from 'antd'
+import { Alert, Avatar, Button, Card, Input, Space, Tag, Typography } from 'antd'
 import { UserOutlined } from '@ant-design/icons'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { PageHeader } from '../../components/layout/PageHeader'
@@ -35,6 +35,10 @@ export default function DirectoryPage() {
     )
   }, [sync.entries, debounced])
 
+  useEffect(() => {
+    if (parentRef.current) parentRef.current.scrollTop = 0
+  }, [debounced])
+
   const virt = useVirtualizer({
     count: rows.length,
     getScrollElement: () => parentRef.current,
@@ -47,8 +51,10 @@ export default function DirectoryPage() {
       <PageHeader
         title="通讯录"
         description={
-          <Space size={6}>
-            <Typography.Text type="secondary">{sync.entries.length} 人</Typography.Text>
+          <Space wrap size={6}>
+            <Typography.Text type="secondary" role="status">
+              {debounced ? `匹配 ${rows.length} 人 / 共 ${sync.entries.length} 人` : `${sync.entries.length} 人`}
+            </Typography.Text>
             {sync.lastSyncedAt && (
               // ★ 不显示陈旧时间的离线缓存 = 骗人。这条必须常驻。
               <Tag color={sync.stale ? 'warning' : 'default'}>
@@ -58,13 +64,13 @@ export default function DirectoryPage() {
             {sync.degraded && <Tag color="warning">本地缓存不可用，已降级为直连</Tag>}
           </Space>
         }
-        extra={<Input.Search allowClear placeholder="姓名 / 工号 / 部门" style={{ width: 280 }}
+        extra={<Input.Search allowClear aria-label="搜索通讯录" onSearch={(value) => setDebounced(value.trim())} placeholder="姓名 / 工号 / 部门" style={{ width: 280, maxWidth: '100%' }}
           data-testid="primary-action"
           value={keyword} onChange={(e) => setKeyword(e.target.value)} />}
       />
-      {sync.error && (
+      {sync.error && !sync.fatal && (
         <Alert type="warning" showIcon style={{ marginBottom: 12 }}
-          message="同步失败，正在展示本地缓存" description={sync.error} />
+          message="同步失败，正在展示本地缓存" description={sync.error} action={<Button loading={sync.loading} onClick={() => sync.resync()}>重新同步</Button>} />
       )}
 
       <Card size="small" styles={{ body: { padding: 0 } }}>
@@ -73,33 +79,36 @@ export default function DirectoryPage() {
         ) : sync.fatal ? (
           <div style={{ padding: 24 }}><ErrorState message={sync.fatal} onRetry={sync.resync} /></div>
         ) : rows.length === 0 ? (
-          <div style={{ padding: 24 }}><EmptyState description={debounced ? '没有匹配的人' : undefined} /></div>
+          <div style={{ padding: 24 }}><EmptyState description={debounced ? '没有匹配的人' : undefined} />
+            {debounced && <div style={{ textAlign: 'center' }}><Button onClick={() => { setKeyword(''); setDebounced('') }}>清空搜索</Button></div>}
+          </div>
         ) : (
-          <div ref={parentRef} style={{ height: '64vh', overflow: 'auto' }}>
+          <div ref={parentRef} role="region" aria-label="通讯录人员" tabIndex={0} className="directory-list" style={{ height: '64vh', overflow: 'auto' }}>
             <div style={{ height: virt.getTotalSize(), position: 'relative' }}>
               {virt.getVirtualItems().map((v) => {
                 const e = rows[v.index]
                 return (
                   <div
                     key={e.employeeId}
+                    data-index={v.index} ref={virt.measureElement}
                     // ★ 虚拟列表行必须打 data-testid：DOM 会被回收，
                     //   e2e 靠可见文本定位会随机失败。
                     data-testid="dir-row"
                     style={{
                       position: 'absolute', top: 0, left: 0, width: '100%',
-                      height: v.size, transform: `translateY(${v.start}px)`,
+                      minHeight: 64, transform: `translateY(${v.start}px)`,
                       display: 'flex', alignItems: 'center', gap: 12,
                       padding: '0 16px', borderBottom: '1px solid #E6EAF0',
                     }}
                   >
                     <Avatar icon={<UserOutlined />} />
                     <div style={{ minWidth: 0, flex: 1 }}>
-                      <div style={{ fontWeight: 500 }}>{e.name}</div>
+                      <div style={{ fontWeight: 500, overflowWrap: 'anywhere' }}>{e.name}</div>
                       <Typography.Text type="secondary" style={{ fontSize: 12 }} ellipsis>
                         {e.orgName ?? '—'} · {e.positionName ?? '—'}
                       </Typography.Text>
                     </div>
-                    <span className="mono" style={{ color: '#98A2B3' }}>{e.empNo}</span>
+                    <span className="mono" style={{ color: 'inherit', overflowWrap: 'anywhere', maxWidth: '34%' }}>{e.empNo}</span>
                   </div>
                 )
               })}
