@@ -47,15 +47,28 @@ function isoOrNull(value?: string) {
   return value ? new Date(value).toISOString() : null
 }
 
+type MemberInput = { userIds: string; validFrom?: string; validTo?: string }
+
+function memberIds(value = '') {
+  return [...new Set(value.split(/[\s,，]+/).filter(Boolean))]
+}
+
 export function UserGroupsPanel() {
   const permVersion = usePermVersion()
-  const { message } = App.useApp()
+  return <GroupEditor key={permVersion} permVersion={permVersion} />
+}
+
+function GroupEditor({ permVersion }: { permVersion: number }) {
+  const { message, modal } = App.useApp()
   const qc = useQueryClient()
   const [createOpen, setCreateOpen] = useState(false)
   const [editingGroup, setEditingGroup] = useState<UserGroup | null>(null)
   const [selected, setSelected] = useState<UserGroup | null>(null)
   const [createForm] = Form.useForm()
-  const [memberForm] = Form.useForm()
+  const [memberForm] = Form.useForm<MemberInput>()
+  const ids = memberIds(Form.useWatch('userIds', memberForm))
+  const [review, setReview] = useState<MemberInput | null>(null)
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
   const groups = useQuery({
     queryKey: [GROUP_KEY, permVersion],
@@ -95,16 +108,17 @@ export function UserGroupsPanel() {
     onError: (e) => message.error(errText(e)),
   })
   const addMembers = useMutation({
-    mutationFn: (v: { userIds: string; validFrom?: string; validTo?: string }) =>
-      apiClient.post(`/api/v1/iam/groups/${selected!.id}/members`, {
-        userIds: v.userIds.split(/[\s,，]+/).map((x) => x.trim()).filter(Boolean),
+    mutationFn: ({ groupId, v }: { groupId: number; v: MemberInput }) =>
+      apiClient.post(`/api/v1/iam/groups/${groupId}/members`, {
+        userIds: memberIds(v.userIds),
         validFrom: isoOrNull(v.validFrom),
         validTo: isoOrNull(v.validTo),
       }),
-    onSuccess: async (resp) => {
+    onSuccess: async (resp, { groupId }) => {
+      setReview(null)
       message.success(`已写入 ${resp.data.data.affected} 名成员`)
       memberForm.resetFields()
-      await qc.invalidateQueries({ queryKey: ['iam-group-members', selected?.id] })
+      await qc.invalidateQueries({ queryKey: ['iam-group-members', groupId] })
     },
     onError: (e) => message.error(errText(e)),
   })
@@ -189,21 +203,51 @@ export function UserGroupsPanel() {
         </Form>
       </Modal>
       <Drawer title={selected ? `${selected.name} · 成员` : '用户组成员'} width={720}
-        open={Boolean(selected)} onClose={() => setSelected(null)} destroyOnClose>
-        <Alert type="info" showIcon message="成员时间窗会参与实时判权；新增、移出或修改组状态都会使权限快照失效。" />
-        <Form form={memberForm} layout="vertical" onFinish={(v) => addMembers.mutate(v)} style={{ marginTop: 16 }}>
-          <Form.Item name="userIds" label="批量添加用户 ID" extra="用空格、逗号或换行分隔，单次最多 500 人。"
-            rules={[{ required: true }]}>
+        open={Boolean(selected)} destroyOnClose onClose={() => {
+          if (addMembers.isPending || removeMember.isPending || review) return
+          if (!memberForm.isFieldsTouched()) return setSelected(null)
+          modal.confirm({
+            title: '放弃尚未提交的成员修改？', content: selected?.name,
+            okText: '放弃修改', cancelText: '继续编辑', onOk: () => setSelected(null),
+          })
+        }}>
+        {selected?.status === 'DISABLED' ? <Alert type="warning" showIcon message="用户组已禁用，无法新增成员" /> :
+        <Form form={memberForm} layout="vertical" preserve={false} disabled={addMembers.isPending}
+          onFinish={setReview} style={{ marginBottom: 16 }}>
+          <Form.Item name="userIds" label="批量添加用户 ID"
+            extra={`去重后 ${ids.length} / 500 人 · 支持空格、逗号或换行分隔`}
+            rules={[{ validator: (_, value) => {
+              const count = memberIds(value).length
+              if (!count) return Promise.reject(new Error('请输入用户 ID'))
+              if (count > 500) return Promise.reject(new Error('单次最多添加 500 人，请分批提交'))
+              return Promise.resolve()
+            } }]}>
             <Input.TextArea rows={3} placeholder={'user-001\nuser-002'} />
           </Form.Item>
-          <Space wrap>
+          <Typography.Paragraph type="secondary">按本地时间（{zone}）填写，留空表示立即生效或长期有效。</Typography.Paragraph>
+          <Space wrap align="start">
             <Form.Item name="validFrom" label="生效时间（可选）"><Input type="datetime-local" /></Form.Item>
-            <Form.Item name="validTo" label="失效时间（可选）"><Input type="datetime-local" /></Form.Item>
-            <Button type="primary" htmlType="submit" loading={addMembers.isPending}>添加成员</Button>
+            <Form.Item name="validTo" label="失效时间（可选）" dependencies={['validFrom']}
+              rules={[({ getFieldValue }) => ({ validator: (_, value) => {
+                const from = getFieldValue('validFrom')
+                if (value && Date.parse(value) <= (from ? Date.parse(from) : Date.now())) {
+                  return Promise.reject(new Error(from ? '失效时间须晚于生效时间' : '失效时间须晚于当前时间'))
+                }
+                return Promise.resolve()
+              } })]}><Input type="datetime-local" /></Form.Item>
           </Space>
-        </Form>
+          <div><Button type="primary" htmlType="submit" loading={addMembers.isPending}>添加成员</Button></div>
+        </Form>}
+        <Modal title={`确认向「${selected?.name}」写入 ${ids.length} 名成员？`}
+          open={!!review} okText="确认写入" cancelText="返回编辑" confirmLoading={addMembers.isPending}
+          onCancel={() => { if (!addMembers.isPending) setReview(null) }}
+          onOk={() => { if (selected && review && !addMembers.isPending) addMembers.mutate({ groupId: selected.id, v: review }) }}>
+          <Alert type="warning" showIcon message="已有成员的生效与失效时间会被覆盖，相关权限将重新计算。" />
+          <p>{selected?.code} · {review?.validFrom?.replace('T', ' ') || '立即生效'} 至 {review?.validTo?.replace('T', ' ') || '长期有效'}（{zone}）</p>
+          <div style={{ maxHeight: 180, overflow: 'auto', overflowWrap: 'anywhere' }}>{ids.join('、')}</div>
+        </Modal>
         <DataCard title="当前成员" query={members} data={members.data} emptyText="暂无成员">
-          {(rows) => <Table rowKey="id" size="small" columns={memberColumns} dataSource={rows} pagination={false} />}
+          {(rows) => <Table rowKey="id" size="small" columns={memberColumns} dataSource={rows} scroll={{ x: 600 }} pagination={false} />}
         </DataCard>
       </Drawer>
     </>
