@@ -277,3 +277,9 @@ body {
   stroke-width: 2.5px !important;
   fill: #fef3f2 !important;
 }
+
+.approval-queues .ant-tabs-nav { padding-inline: 16px; background: white; border-radius: 10px 10px 0 0; }
+.approval-queues .ant-tabs-tab { padding-block: 16px; font-weight: 500; }
+.approval-queues .workbench-description { overflow-wrap: anywhere; line-height: 1.65; }
+.approval-queues .ant-table-cell { font-variant-numeric: tabular-nums; }
+.approval-queues .ant-btn-link { min-height: 32px; }
