@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { App, Badge, Button, Descriptions, Drawer, Form, Input, Modal, Select, Space, Table, Tabs, Tag } from 'antd'
+import { App, Badge, Button, Descriptions, Drawer, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
@@ -54,7 +54,7 @@ export default function NotifyPage() {
   const perm = usePerm()
   return (
     <>
-      <PageHeader title="消息中心" description="站内信只看当前登录人；公告的受众由发布方算好再提交，通知服务不解析组织树。" />
+      <PageHeader title="消息中心" description="站内信显示当前账号最近 50 条消息。" />
       <Tabs items={[
         { key: 'inbox', label: '站内信', children: <InboxTab /> },
         perm.has(PERM.ANNOUNCE_READ) ? { key: 'announce', label: '公告', children: <AnnounceTab /> } : null,
@@ -116,12 +116,12 @@ function InboxTab() {
       render: (v, row) => <Space>{!row.read && <Badge status="processing" />}<span>{v}</span></Space>,
     },
     { title: '分类', dataIndex: 'category', width: 120, render: (v) => <Tag>{v}</Tag> },
-    { title: '时间', dataIndex: 'createdAt', width: 180, render: (v: string) => new Date(v).toLocaleString('zh-CN') },
+    { title: '收到时间（北京时间）', dataIndex: 'createdAt', width: 210, render: (v: string) => new Date(v).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) },
     {
-      title: '操作', key: 'op', width: 160,
+      title: '操作', key: 'op', fixed: 'right', width: 160,
       render: (_, row) => (
         <Space>
-          {!row.read && <Button type="link" size="small" onClick={() => mark.mutate(row.id)}>标为已读</Button>}
+          {!row.read && <Button type="link" size="small" disabled={mark.isPending || markAll.isPending} onClick={() => mark.mutate(row.id)}>标为已读</Button>}
           {row.link?.startsWith('/') && (
             <Button type="link" size="small" onClick={() => {
               if (!row.read) mark.mutate(row.id)
@@ -135,14 +135,18 @@ function InboxTab() {
 
   return (
     <>
-      <Space style={{ marginBottom: 12 }}>
-        <Button type={unreadOnly ? 'primary' : 'default'} onClick={() => setUnreadOnly((v) => !v)}>
-          {unreadOnly ? '只看未读' : '全部'} · 未读 {unread.data?.unread ?? 0}
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button aria-pressed={!unreadOnly} type={!unreadOnly ? 'primary' : 'default'} onClick={() => setUnreadOnly(false)}>全部</Button>
+        <Button aria-pressed={unreadOnly} type={unreadOnly ? 'primary' : 'default'} onClick={() => setUnreadOnly(true)}>
+          只看未读{!unread.isError && unread.data ? ` · ${unread.data.unread}` : ''}
         </Button>
-        <Button onClick={() => markAll.mutate()} loading={markAll.isPending}>全部已读</Button>
+        {unread.isError && <Button type="link" loading={unread.isFetching} onClick={() => void unread.refetch()}>重新读取未读数</Button>}
+        <Popconfirm title="将全部站内信标为已读？" description="包含当前列表之外的未读消息。" okText="全部已读" cancelText="取消" onConfirm={() => markAll.mutateAsync()}>
+          <Button disabled={mark.isPending || (!unread.isError && unread.data?.unread === 0)} loading={markAll.isPending}>全部已读</Button>
+        </Popconfirm>
       </Space>
       <DataCard query={list} data={list.data} emptyText={unreadOnly ? '没有未读消息' : '暂无站内信'}>
-        {(rows) => <Table rowKey="id" columns={cols} dataSource={rows} pagination={{ pageSize: 15 }} size="middle" />}
+        {(rows) => <Table key={String(unreadOnly)} scroll={{ x: 780 }} rowKey="id" columns={cols} dataSource={rows} pagination={{ pageSize: 15 }} size="middle" />}
       </DataCard>
       {elevate.dialog}
     </>
@@ -198,10 +202,10 @@ function AnnounceTab() {
     { title: '状态', dataIndex: 'status', width: 110, render: (v: string) => <Tag>{v}</Tag> },
     {
       title: '我已读', dataIndex: 'readByMe', width: 90,
-      render: (v: boolean | null) => (v ? <Tag color="success">是</Tag> : <Tag>否</Tag>),
+      render: (v: boolean | null) => (v === null ? '—' : v ? <Tag color="success">是</Tag> : <Tag>否</Tag>),
     },
     {
-      title: '操作', key: 'op', width: 220,
+      title: '操作', key: 'op', fixed: 'right', width: 220,
       render: (_, row) => (
         <Space>
           <Button type="link" size="small" onClick={() => {
@@ -213,7 +217,9 @@ function AnnounceTab() {
           </Can>
           {row.status === 'PUBLISHED' && (
             <Can code={PERM.ANNOUNCE_REVOKE}>
-              <Button type="link" size="small" danger onClick={() => revoke.mutate(row.id)}>撤回</Button>
+              <Popconfirm title="确定撤回公告？" description={row.title} okText="确认撤回" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => revoke.mutateAsync(row.id)}>
+                <Button type="link" size="small" danger disabled={revoke.isPending}>撤回</Button>
+              </Popconfirm>
             </Can>
           )}
         </Space>
@@ -230,7 +236,7 @@ function AnnounceTab() {
         }}>发布公告</Button>
       </Can>
       <DataCard query={list} data={list.data} emptyText="暂无公告">
-        {(rows) => <Table rowKey="id" columns={cols} dataSource={rows} pagination={{ pageSize: 15 }} size="middle" />}
+        {(rows) => <Table scroll={{ x: 900 }} rowKey="id" columns={cols} dataSource={rows} pagination={{ pageSize: 15 }} size="middle" />}
       </DataCard>
 
       <Drawer title={selected?.title} width={520} open={selected != null} onClose={() => setSelected(null)} destroyOnClose>
